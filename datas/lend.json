@@ -43,5 +43,14 @@
     "due_date": "2026-12-14",
     "return_date": null,
     "state": "대출중"
+  },
+  {
+    "lend_id": "D002",
+    "book_id": "b001",
+    "user_id": "yoonwan11",
+    "lend_date": "2026-12-01",
+    "due_date": "2026-12-15",
+    "return_date": null,
+    "state": "대출중"
   }
 ]
