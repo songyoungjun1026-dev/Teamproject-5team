@@ -1,3 +1,4 @@
+"""GUI 담당: (김민재)"""
 
 import tkinter as tk
 from tkinter import messagebox, simpledialog

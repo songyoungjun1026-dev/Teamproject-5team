@@ -1,5 +1,5 @@
 
-"""예약 및 중복 방지 처리"""
+"""예약 및 중복 방지 처리(윤완 담당)"""
 
 from datetime import date
 
