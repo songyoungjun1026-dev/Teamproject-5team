@@ -1,1 +1,9 @@
-[]
+[
+  {
+    "reserve_id": "r001",
+    "book_id": "b002",
+    "user_id": "qwe123",
+    "reserve_date": "2026-12-01",
+    "state": "예약중"
+  }
+]
