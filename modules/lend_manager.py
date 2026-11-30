@@ -20,17 +20,17 @@ def active_lends(lends, user_id):
 
 
 def next_lend_id(lends):
-    """l001, l002, l003 형식으로 대출번호 생성"""
+    """D001, D002, D003 형식으로 대출번호 생성"""
     numbers = []
 
     for lend in lends:
         lend_id = str(lend.get("lend_id", ""))
 
-        if lend_id.startswith("l") and lend_id[1:].isdigit():
+        if lend_id.startswith("D") and lend_id[1:].isdigit():
             numbers.append(int(lend_id[1:]))
 
     next_num = max(numbers, default=0) + 1
-    return f"l{next_num:03d}"
+    return f"D{next_num:03d}"
 
 
 def lend_book():
@@ -50,7 +50,7 @@ def lend_book():
         print(f"최대 {MAX_LOANS}권까지만 대출할 수 있습니다.")
         return
 
-    # 도서번호 입력 (b001 형식)
+    # 도서번호 입력
     book_id = input("도서번호 (예: b001): ").strip()
 
     # 도서 존재 여부 확인
@@ -169,8 +169,8 @@ def return_book():
             f"{title} / 반납예정 {l['due_date']}"
         )
 
-    # 대출번호는 l001 형식이므로 문자열로 입력
-    lend_id = input("반납할 대출번호 (예: l001): ").strip()
+    # 대출번호 입력
+    lend_id = input("반납할 대출번호 (예: D001): ").strip()
 
     # 내 대출 목록에서 해당 대출 찾기
     lend = find(mine, "lend_id", lend_id)
