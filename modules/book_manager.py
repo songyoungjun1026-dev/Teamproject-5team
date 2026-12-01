@@ -2,23 +2,26 @@
 from data_manager import load, BOOKS_FILE
 
 
-def search_books():
-    keyword = input("검색어(제목/저자/출판사): ").strip().lower()
-    books = load(BOOKS_FILE)
-
+def find_books(keyword):
+    """제목, 저자, 출판사에 검색어가 들어 있는 책 목록을 돌려준다"""
+    keyword = keyword.strip().lower()
     result = []
 
-    for b in books:
-        title = str(b.get("title", "")).lower()
-        writer = str(b.get("writer", "")).lower()
-        publisher = str(b.get("publisher", "")).lower()
+    for book in load(BOOKS_FILE):
+        text = book["title"] + " " + book["writer"] + " " + book["publisher"]
+        if keyword in text.lower():
+            result.append(book)
 
-        if keyword in title or keyword in writer or keyword in publisher:
-            result.append(b)
+    return result
 
-    if not result:
+
+def search_books():
+    """콘솔(글자 화면)용 도서 검색"""
+    keyword = input("검색어(제목/저자/출판사): ")
+    result = find_books(keyword)
+
+    if len(result) == 0:
         print("검색 결과가 없습니다.")
-        return
 
-    for b in result:
-        print(f"[{b['book_id']}] {b['title']} / {b['writer']} / {b['publisher']}")
+    for book in result:
+        print("[" + book["book_id"] + "] " + book["title"] + " / " + book["writer"] + " / " + book["publisher"])

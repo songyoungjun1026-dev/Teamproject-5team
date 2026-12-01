@@ -1,261 +1,175 @@
-
-"""예약 및 중복 방지 처리 (담당: 윤완)
-
-[규칙]
-1. 같은 책을 이미 대출 중이면 다시 대출/예약할 수 없다.
-2. 같은 책을 중복 예약할 수 없다.
-3. 재고가 있으면 예약할 수 없다. (바로 대출)
-4. 예약자가 있는 책은 예약 순서대로 먼저 대출할 수 있다.
-"""
-
+"""예약 및 중복 방지 처리 (윤완 담당)"""
 from datetime import date
 
-from data_manager import (
-    load, save, find,
-    BOOKS_FILE, LENDS_FILE, RESERVES_FILE
-)
+from data_manager import load, save, find, BOOKS_FILE, LENDS_FILE, RESERVES_FILE
 from user_manager import get_user
 
 
-# ==================== 예약번호 생성 ====================
-
-def next_reserve_id(reserves):
-    """r001, r002, r003 형식의 예약번호 생성"""
-    numbers = []
-
-    for r in reserves:
-        reserve_id = str(r.get("reserve_id", ""))
-
-        if reserve_id.startswith("r") and reserve_id[1:].isdigit():
-            numbers.append(int(reserve_id[1:]))
-
-    next_num = max(numbers, default=0) + 1
-    return f"r{next_num:03d}"
-
-
-# ==================== 다른 모듈이 사용하는 함수 ====================
-
 def is_borrowing(user_id, book_id):
-    """이 유저가 이 책을 대출 중인가?"""
-    for l in load(LENDS_FILE):
-        if (
-            l["user_id"] == user_id
-            and l["book_id"] == book_id
-            and l["state"] == "대출중"
-        ):
+    """이 회원이 이 책을 지금 빌리고 있으면 True"""
+    for lend in load(LENDS_FILE):
+        if lend["user_id"] == user_id and lend["book_id"] == book_id and lend["state"] == "대출중":
             return True
-
     return False
 
 
 def waiting_list(book_id):
-    """해당 도서의 예약중 목록 (예약 순서대로)"""
-    return [
-        r for r in load(RESERVES_FILE)
-        if r["book_id"] == book_id and r["state"] == "예약중"
-    ]
+    """이 책을 예약하고 기다리는 사람들 (먼저 예약한 순서)"""
+    result = []
+    for r in load(RESERVES_FILE):
+        if r["book_id"] == book_id and r["state"] == "예약중":
+            result.append(r)
+    return result
+
+
+def my_order(book_id, user_id):
+    """대기 목록에서 내 순번 (1번부터), 예약 안 했으면 0"""
+    order = 0
+    for r in waiting_list(book_id):
+        order = order + 1
+        if r["user_id"] == user_id:
+            return order
+    return 0
+
+
+def next_reserve_id(reserves):
+    """새 예약번호 만들기 (r001, r002 ...)"""
+    biggest = 0
+    for r in reserves:
+        number = int(r["reserve_id"][1:])
+        if number > biggest:
+            biggest = number
+    return "r" + str(biggest + 1).zfill(3)
 
 
 def can_lend(book, user_id):
-    """대출 가능 여부 확인"""
-
-    book_id = book["book_id"]
-
-    # 이미 대출 중인지 확인
-    if is_borrowing(user_id, book_id):
+    """대출해도 되는지 확인 → (True/False, 메시지)"""
+    if is_borrowing(user_id, book["book_id"]):
         return False, "이미 대출 중인 도서입니다."
 
-    # 재고 확인
-    available = book.get("available_quantity", 0)
+    stock = book["available_quantity"]
+    if stock <= 0:
+        return False, "재고가 없습니다. 예약을 이용해 주세요."
 
-    if available <= 0:
-        return False, "대출 가능한 재고가 없습니다. 예약 메뉴를 이용해 주세요."
+    order = my_order(book["book_id"], user_id)
 
-    # 예약 순서 확인
-    queue = [r["user_id"] for r in waiting_list(book_id)]
-
-    if user_id in queue:
-        if queue.index(user_id) < available:
+    # 예약한 사람: 내 순번이 남은 재고 수 안에 들어야 함
+    if order > 0:
+        if order <= stock:
             return True, ""
+        return False, "앞 순번 예약자가 먼저 대출해야 합니다."
 
-        return False, "앞 순번 예약자가 먼저 대출할 수 있습니다."
-
-    # 예약자에게 돌아갈 재고를 제외하고 대출 가능 여부 확인
-    if available > len(queue):
+    # 예약 안 한 사람: 재고가 예약자 수보다 많아야 함
+    if stock > len(waiting_list(book["book_id"])):
         return True, ""
-
-    return False, "예약자가 우선 대출 대기 중인 도서입니다."
+    return False, "예약자가 먼저 대출해야 합니다."
 
 
 def mark_lent(user_id, book_id):
-    """대출 성공 시 해당 유저의 예약을 대출완료로 변경"""
-
+    """예약자가 책을 빌리면 예약 상태를 '대출완료'로 바꾼다"""
     reserves = load(RESERVES_FILE)
-
     for r in reserves:
-        if (
-            r["user_id"] == user_id
-            and r["book_id"] == book_id
-            and r["state"] == "예약중"
-        ):
+        if r["user_id"] == user_id and r["book_id"] == book_id and r["state"] == "예약중":
             r["state"] = "대출완료"
-
+            break
     save(RESERVES_FILE, reserves)
 
 
 def notify_next(book_id):
-    """반납 후 다음 예약자 안내"""
-
+    """반납 후 다음 예약자 아이디를 돌려준다 (없으면 None)"""
     queue = waiting_list(book_id)
-
-    if queue:
-        print(
-            f"[알림] 예약자 {queue[0]['user_id']}님이 "
-            "먼저 대출할 수 있습니다."
-        )
+    if len(queue) > 0:
+        print("[알림] 다음 예약자:", queue[0]["user_id"])
+        return queue[0]["user_id"]
+    return None
 
 
-# ==================== 4번. 도서 예약 ====================
-
-def reserve_book():
-    books = load(BOOKS_FILE)
-    reserves = load(RESERVES_FILE)
-
-    user_id = input("유저 아이디: ").strip()
-
-    # 유저 존재 여부
+def reserve_book_gui(user_id, book_id):
+    """도서 예약 → (True/False, 메시지)"""
     if not get_user(user_id):
-        print("없는 유저입니다.")
-        return
+        return False, "존재하지 않는 회원입니다."
 
-    # 문자열 도서번호 입력 (b001)
-    book_id = input("예약할 도서번호 (예: b001): ").strip()
-
-    book = find(books, "book_id", book_id)
-
-    # 도서 존재 여부
+    book = find(load(BOOKS_FILE), "book_id", book_id)
     if book is None:
-        print("존재하지 않는 도서입니다.")
-        return
+        return False, "존재하지 않는 도서입니다."
+    # 남은 책이 기다리는 사람 수보다 많으면 예약 없이 바로 빌릴 수 있음
+    if book["available_quantity"] > len(waiting_list(book_id)):
+        return False, "재고가 있어 바로 대출할 수 있습니다."
+    if my_order(book_id, user_id) > 0:
+        return False, "이미 예약한 도서입니다."
 
-    # 이미 대출 중인지 확인
-    if is_borrowing(user_id, book_id):
-        print("이미 대출 중인 도서는 예약할 수 없습니다.")
-        return
-
-    # 재고가 있으면 예약 불가
-    if book.get("available_quantity", 0) > 0:
-        print("재고가 있어 바로 대출할 수 있습니다.")
-        return
-
-    # 이미 예약했는지 확인
-    queue = waiting_list(book_id)
-
-    if user_id in [r["user_id"] for r in queue]:
-        print("이미 예약한 도서입니다.")
-        return
-
-    # 예약 등록
+    reserves = load(RESERVES_FILE)
+    reserve_id = next_reserve_id(reserves)
     reserves.append({
-        "reserve_id": next_reserve_id(reserves),
+        "reserve_id": reserve_id,
         "book_id": book_id,
         "user_id": user_id,
         "reserve_date": str(date.today()),
-        "state": "예약중",
+        "state": "예약중"
     })
-
     save(RESERVES_FILE, reserves)
 
-    # 예약 순번 표시
-    new_queue = waiting_list(book_id)
-
-    print(f"예약 완료! 대기 순번: {len(new_queue)}번")
+    order = my_order(book_id, user_id)
+    return True, "예약 완료!\n예약번호: " + reserve_id + "\n대기 순번: " + str(order) + "번"
 
 
-# ==================== 5번. 내 예약 조회 ====================
-
-def show_my_reservations():
+def get_my_reservations_gui(user_id):
+    """내 예약 목록 → ["r001 - 책 제목 / 대기 1번", ...]"""
     books = load(BOOKS_FILE)
+    result = []
+
+    for r in load(RESERVES_FILE):
+        if r["user_id"] == user_id and r["state"] == "예약중":
+            book = find(books, "book_id", r["book_id"])
+            if book is None:
+                title = "도서 정보 없음"
+            else:
+                title = book["title"]
+            order = my_order(r["book_id"], user_id)
+            result.append(r["reserve_id"] + " - " + title + " / 대기 " + str(order) + "번")
+
+    return result
+
+
+def cancel_reservation_gui(user_id, reserve_id):
+    """예약 취소 → (True/False, 메시지)"""
     reserves = load(RESERVES_FILE)
-
-    user_id = input("유저 아이디: ").strip()
-
-    # 유저 존재 여부 확인
-    if not get_user(user_id):
-        print("없는 유저입니다.")
-        return
-
-    found = False
 
     for r in reserves:
-        if r["user_id"] == user_id and r["state"] == "예약중":
+        if r["user_id"] == user_id and r["reserve_id"] == reserve_id and r["state"] == "예약중":
+            r["state"] = "취소"
+            save(RESERVES_FILE, reserves)
+            return True, "예약이 취소되었습니다."
 
-            book = find(books, "book_id", r["book_id"])
+    return False, "예약번호가 잘못되었거나 예약 내역이 없습니다."
 
-            title = book["title"] if book else "도서 정보 없음"
 
-            queue = waiting_list(r["book_id"])
+# ---------- 콘솔(글자 화면)용 ----------
 
-            reserve_ids = [w["reserve_id"] for w in queue]
+def reserve_book():
+    user_id = input("유저 아이디: ").strip()
+    book_id = input("예약할 도서번호: ").strip()
+    ok, msg = reserve_book_gui(user_id, book_id)
+    print(msg)
 
-            order = reserve_ids.index(r["reserve_id"]) + 1
 
-            print(
-                f"[예약번호 {r['reserve_id']}] "
-                f"{title} / 대기 {order}번"
-            )
-
-            found = True
-
-    if not found:
+def show_my_reservations():
+    user_id = input("유저 아이디: ").strip()
+    result = get_my_reservations_gui(user_id)
+    if len(result) == 0:
         print("예약 중인 도서가 없습니다.")
+    for line in result:
+        print(line)
 
-
-# ==================== 6번. 예약 취소 ====================
 
 def cancel_reservation():
-    books = load(BOOKS_FILE)
-    reserves = load(RESERVES_FILE)
-
     user_id = input("유저 아이디: ").strip()
-
-    # 유저 존재 여부 확인
-    if not get_user(user_id):
-        print("없는 유저입니다.")
-        return
-
-    # 해당 유저의 예약 목록
-    mine = [
-        r for r in reserves
-        if r["user_id"] == user_id and r["state"] == "예약중"
-    ]
-
-    if not mine:
+    result = get_my_reservations_gui(user_id)
+    if len(result) == 0:
         print("예약 중인 도서가 없습니다.")
         return
-
-    # 예약 목록 표시
-    for r in mine:
-        book = find(books, "book_id", r["book_id"])
-
-        title = book["title"] if book else "도서 정보 없음"
-
-        print(f"[예약번호 {r['reserve_id']}] {title}")
-
-    # 문자열 예약번호 입력 (r001)
-    reserve_id = input("취소할 예약번호 (예: r001): ").strip()
-
-    # 본인의 예약에서만 찾기
-    target = find(mine, "reserve_id", reserve_id)
-
-    if target is None:
-        print("잘못된 예약번호입니다.")
-        return
-
-    # 예약 취소
-    target["state"] = "취소"
-
-    save(RESERVES_FILE, reserves)
-
-    print("예약이 취소되었습니다.")
-
+    for line in result:
+        print(line)
+    reserve_id = input("취소할 예약번호: ").strip()
+    ok, msg = cancel_reservation_gui(user_id, reserve_id)
+    print(msg)
